@@ -1,0 +1,11 @@
+{
+  "name": "PlacementPro AI",
+  "description": "Smart Student Placement Portal - A premium, gamified, all-in-one ecosystem for student career readiness.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
