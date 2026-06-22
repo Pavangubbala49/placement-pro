@@ -827,19 +827,46 @@ interface JobDrivesProps {
 }
 
 export default function JobDrives({ userGpa = 8.9, onApplyJob }: JobDrivesProps) {
-  const [searchQuery, setSearchQuery] = useState('');
+  // Pending user choices
+  const [pendingSearchQuery, setPendingSearchQuery] = useState('');
+  const [pendingPlatform, setPendingPlatform] = useState<string>('All');
+  const [pendingEligibleOnly, setPendingEligibleOnly] = useState<boolean>(false);
+  const [pendingMinSalaryTier, setPendingMinSalaryTier] = useState<number>(0);
+  const [pendingBranch, setPendingBranch] = useState<string>('All');
+
+  // Currently applied filters
+  const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const [activePlatform, setActivePlatform] = useState<string>('All');
+  const [activeEligibleOnly, setActiveEligibleOnly] = useState<boolean>(false);
+  const [activeMinSalaryTier, setActiveMinSalaryTier] = useState<number>(0);
+  const [activeBranch, setActiveBranch] = useState<string>('All');
+
   const [appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
   const [appliedCustomJobs, setAppliedCustomJobs] = useState<JobDrive[]>([]);
   const [viewTab, setViewTab] = useState<'all' | 'applied'>('all');
 
-  // Generate dynamic custom jobs based on search query
+  // Generate dynamic custom jobs based on active search query
   const customJobs = React.useMemo(() => {
-    const cleanQuery = searchQuery.trim();
+    const cleanQuery = activeSearchQuery.trim();
     if (!cleanQuery) return [];
     
     const lowerQuery = cleanQuery.toLowerCase();
     const isPlatformSearch = ['linkedin', 'naukri', 'indeed', 'internshala'].includes(lowerQuery);
     if (isPlatformSearch) return [];
+
+    const formatRoleTitle = (q: string): string => {
+      return q.split(/\s+/).map(word => {
+        const lower = word.toLowerCase();
+        if (lower === 'ui/ux') return 'UI/UX';
+        if (lower === 'qa') return 'QA';
+        if (lower === 'it') return 'IT';
+        if (lower === 'cs') return 'CS';
+        if (lower.length <= 2) return word.toUpperCase();
+        return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+      }).join(' ');
+    };
+
+    const formattedRole = formatRoleTitle(cleanQuery);
 
     const platforms: Array<{
       name: 'LinkedIn' | 'Naukri' | 'Indeed' | 'Internshala';
@@ -891,12 +918,12 @@ export default function JobDrives({ userGpa = 8.9, onApplyJob }: JobDrivesProps)
     return platforms.map((p, idx) => ({
       id: `custom-job-${idx}-${cleanQuery.toLowerCase().replace(/\s+/g, '-')}`,
       company: p.company,
-      role: `${cleanQuery} Specialist`,
+      role: formattedRole,
       salary: p.salary,
       location: p.location,
       deadline: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
       minGpa: userGpa - 0.5 > 6.0 ? Math.round((userGpa - 0.5) * 10) / 10 : 6.0,
-      description: `Apply for verified ${cleanQuery} openings matching your profile directly on ${p.name}. Explore live postings for freshers and entry-level positions.`,
+      description: `Apply for verified ${formattedRole} openings matching your profile directly on ${p.name}. Explore live postings for freshers and entry-level positions.`,
       branches: ['Computer Science', 'Information Technology', 'All Engineering Branches'],
       logo: p.logo,
       platform: p.name,
@@ -904,7 +931,7 @@ export default function JobDrives({ userGpa = 8.9, onApplyJob }: JobDrivesProps)
       platformColor: p.color,
       experience: '0 Years (Freshers)'
     }));
-  }, [searchQuery, userGpa]);
+  }, [activeSearchQuery, userGpa]);
 
   // Combine custom jobs and regular pool for tracking purposes
   const allAvailableJobs = React.useMemo(() => {
@@ -917,15 +944,75 @@ export default function JobDrives({ userGpa = 8.9, onApplyJob }: JobDrivesProps)
     return merged;
   }, [customJobs, appliedCustomJobs]);
 
+  const parseSalary = (salaryStr: string): number => {
+    const match = salaryStr.match(/\d+(\.\d+)?/);
+    return match ? parseFloat(match[0]) : 0;
+  };
+
+  const handleApplyFilters = () => {
+    setActiveSearchQuery(pendingSearchQuery);
+    setActivePlatform(pendingPlatform);
+    setActiveEligibleOnly(pendingEligibleOnly);
+    setActiveMinSalaryTier(pendingMinSalaryTier);
+    setActiveBranch(pendingBranch);
+  };
+
+  const handleClearFilters = () => {
+    setPendingSearchQuery('');
+    setPendingPlatform('All');
+    setPendingEligibleOnly(false);
+    setPendingMinSalaryTier(0);
+    setPendingBranch('All');
+
+    setActiveSearchQuery('');
+    setActivePlatform('All');
+    setActiveEligibleOnly(false);
+    setActiveMinSalaryTier(0);
+    setActiveBranch('All');
+  };
+
+  const hasUnappliedFilters = 
+    pendingSearchQuery !== activeSearchQuery ||
+    pendingPlatform !== activePlatform ||
+    pendingEligibleOnly !== activeEligibleOnly ||
+    pendingMinSalaryTier !== activeMinSalaryTier ||
+    pendingBranch !== activeBranch;
+
   // Real-time Search Engine Filtration logic
   const filteredJobs = React.useMemo(() => {
-    const matched = JOB_POOL.filter((job) => {
-      const searchString = `${job.company} ${job.role} ${job.description} ${job.location} ${job.platform} ${job.experience}`.toLowerCase();
-      return searchString.includes(searchQuery.toLowerCase());
+    let matched = JOB_POOL.filter((job) => {
+      // prioritizes matching company name first, then role/desc details
+      const companyMatch = job.company.toLowerCase().includes(activeSearchQuery.toLowerCase());
+      const detailsMatch = `${job.role} ${job.description} ${job.location} ${job.platform} ${job.experience}`.toLowerCase().includes(activeSearchQuery.toLowerCase());
+      return companyMatch || detailsMatch;
     });
+
+    matched = [...customJobs, ...matched];
+
+    if (activePlatform !== 'All') {
+      matched = matched.filter(job => job.platform === activePlatform);
+    }
+
+    if (activeEligibleOnly) {
+      matched = matched.filter(job => userGpa >= job.minGpa);
+    }
+
+    if (activeMinSalaryTier > 0) {
+      matched = matched.filter(job => {
+        const salaryNum = parseSalary(job.salary);
+        return salaryNum >= activeMinSalaryTier;
+      });
+    }
+
+    if (activeBranch !== 'All') {
+      matched = matched.filter(job => 
+        job.branches.some(b => b.toLowerCase().includes(activeBranch.toLowerCase())) ||
+        job.branches.some(b => b.toLowerCase().includes('all') || b.toLowerCase().includes('engineering'))
+      );
+    }
     
-    return [...customJobs, ...matched];
-  }, [searchQuery, customJobs]);
+    return matched;
+  }, [activeSearchQuery, customJobs, activePlatform, activeEligibleOnly, activeMinSalaryTier, activeBranch, userGpa]);
 
   const appliedJobsList = React.useMemo(() => {
     return allAvailableJobs.filter((job) => appliedJobIds.includes(job.id));
@@ -975,49 +1062,164 @@ export default function JobDrives({ userGpa = 8.9, onApplyJob }: JobDrivesProps)
     <div className="max-w-6xl mx-auto p-4 space-y-6">
       
       {/* FILTER CONTROLLERS PANEL HEADER */}
-      <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl flex flex-col md:flex-row justify-between items-center gap-4">
-        <div className="w-full md:max-w-md">
-          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
-            Search 50+ Fresher Jobs (e.g., LinkedIn, Google, Remote, Analyst)
-          </label>
-          <div className="relative">
+      <div className="bg-slate-900 border border-slate-800 p-6 rounded-2xl shadow-xl space-y-4">
+        
+        {/* Row 1: Search & Main Mode Tabs */}
+        <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4">
+          <div className="flex-1 relative">
+            <span className="absolute left-3.5 top-3 text-slate-400 text-sm">🔍</span>
             <input
               type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by role, company, or platform..."
-              className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:outline-none transition-colors pl-10"
+              value={pendingSearchQuery}
+              onChange={(e) => setPendingSearchQuery(e.target.value)}
+              placeholder="Search by company (e.g. Infosys, Google, Wipro) or job role..."
+              className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-200 placeholder-slate-600 focus:outline-none transition-all pl-10"
             />
-            <span className="absolute left-3.5 top-3 text-slate-500 text-sm">🔍</span>
+          </div>
+
+          <div className="flex gap-2 w-full lg:w-auto">
+            <button
+              onClick={() => setViewTab('all')}
+              className={`flex-1 lg:flex-initial px-5 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                viewTab === 'all'
+                  ? 'bg-indigo-600 border-indigo-500 text-white shadow-md'
+                  : 'bg-slate-950 border-slate-800 text-slate-450 hover:bg-slate-900'
+              }`}
+            >
+              All Freshers Drives ({filteredJobs.length})
+            </button>
+
+            <button
+              onClick={() => setViewTab('applied')}
+              className={`flex-1 lg:flex-initial px-5 py-2.5 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                viewTab === 'applied'
+                  ? 'bg-amber-600 border-amber-500 text-white shadow-md'
+                  : 'bg-slate-950 border-slate-800 text-slate-455 hover:bg-slate-900'
+              }`}
+            >
+              <span>📁 My Applied Tracker</span>
+              <span className="bg-slate-900 text-amber-400 px-2 py-0.5 rounded-md border border-slate-700 text-[10px] font-mono font-bold">
+                {appliedJobIds.length}
+              </span>
+            </button>
           </div>
         </div>
 
-        <div className="flex gap-2 w-full md:w-auto self-end md:self-center">
-          <button
-            onClick={() => setViewTab('all')}
-            className={`flex-1 md:flex-initial px-5 py-2.5 rounded-xl text-xs font-semibold border transition-all ${
-              viewTab === 'all'
-                ? 'bg-indigo-600 border-indigo-500 text-white shadow-md'
-                : 'bg-slate-950 border-slate-800 text-slate-400 hover:bg-slate-900'
-            }`}
-          >
-            All Freshers Drives ({filteredJobs.length})
-          </button>
+        {/* Row 2: Advanced Criteria Filters */}
+        <div className="pt-4 border-t border-slate-800/80 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          
+          {/* Platform filter pills */}
+          <div className="space-y-1.5 col-span-1 md:col-span-2">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+              Filter by Platform (Pending Application)
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {['All', 'LinkedIn', 'Naukri', 'Indeed', 'Internshala'].map((plat) => {
+                const isSelected = pendingPlatform === plat;
+                return (
+                  <button
+                    key={plat}
+                    onClick={() => setPendingPlatform(plat)}
+                    className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all border cursor-pointer ${
+                      isSelected
+                        ? plat === 'LinkedIn' ? 'bg-blue-600/20 border-blue-500 text-blue-400 shadow'
+                          : plat === 'Naukri' ? 'bg-teal-600/20 border-teal-500 text-teal-400 shadow'
+                          : plat === 'Indeed' ? 'bg-indigo-600/20 border-indigo-500 text-indigo-400 shadow'
+                          : plat === 'Internshala' ? 'bg-sky-600/20 border-sky-500 text-sky-400 shadow'
+                          : 'bg-indigo-600/20 border-indigo-500 text-indigo-400 shadow'
+                        : 'bg-slate-950 border-slate-800 text-slate-455 hover:bg-slate-900 hover:text-slate-200'
+                    }`}
+                  >
+                    {plat}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-          <button
-            onClick={() => setViewTab('applied')}
-            className={`flex-1 md:flex-initial px-5 py-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-2 transition-all ${
-              viewTab === 'applied'
-                ? 'bg-amber-600 border-amber-500 text-white shadow-md'
-                : 'bg-slate-950 border-slate-800 text-slate-400 hover:bg-slate-900'
-            }`}
-          >
-            <span>📁 My Applied Tracker</span>
-            <span className="bg-slate-900 text-amber-400 px-2 py-0.5 rounded-md border border-slate-700 text-[10px] font-mono">
-              {appliedJobIds.length}
-            </span>
-          </button>
+          {/* Salary filter selector */}
+          <div className="space-y-1.5">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+              Min Stipend / Package
+            </label>
+            <select
+              value={pendingMinSalaryTier}
+              onChange={(e) => setPendingMinSalaryTier(Number(e.target.value))}
+              className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs font-bold text-slate-300 focus:outline-none transition-colors"
+            >
+              <option value={0}>All CTC Ranges</option>
+              <option value={5}>5+ LPA</option>
+              <option value={12}>12+ LPA</option>
+              <option value={20}>20+ LPA</option>
+              <option value={30}>30+ LPA</option>
+            </select>
+          </div>
+
+          {/* Target Branch selector */}
+          <div className="space-y-1.5">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500">
+              Target Discipline
+            </label>
+            <select
+              value={pendingBranch}
+              onChange={(e) => setPendingBranch(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs font-bold text-slate-300 focus:outline-none transition-colors"
+            >
+              <option value="All">All Engineering</option>
+              <option value="Computer Science">Computer Science</option>
+              <option value="Information Technology">Information Tech</option>
+              <option value="Electronics">Electronics</option>
+              <option value="Electrical">Electrical</option>
+            </select>
+          </div>
+
         </div>
+
+        {/* Row 3: Live GPA Switch & Apply Button */}
+        <div className="pt-3 border-t border-slate-800/40 flex justify-between items-center flex-wrap gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setPendingEligibleOnly(!pendingEligibleOnly)}
+              className={`w-9 h-5 rounded-full p-0.5 transition-colors duration-250 ease-in-out cursor-pointer ${
+                pendingEligibleOnly ? 'bg-emerald-500' : 'bg-slate-850'
+              }`}
+            >
+              <div
+                className={`bg-white w-4 h-4 rounded-full shadow-md transform duration-250 ease-in-out ${
+                  pendingEligibleOnly ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+            <span className="text-[11px] font-bold text-slate-300">
+              Only show eligible drives (GPA Required &le; <span className="text-cyan-400 font-mono">{userGpa}</span>)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-4">
+            {pendingSearchQuery || pendingPlatform !== 'All' || pendingEligibleOnly || pendingMinSalaryTier > 0 || pendingBranch !== 'All' ||
+             activeSearchQuery || activePlatform !== 'All' || activeEligibleOnly || activeMinSalaryTier > 0 || activeBranch !== 'All' ? (
+              <button
+                onClick={handleClearFilters}
+                className="text-slate-500 hover:text-slate-400 text-xs font-bold transition-colors cursor-pointer"
+              >
+                Clear Filters
+              </button>
+            ) : null}
+
+            <button
+              onClick={handleApplyFilters}
+              className={`px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-widest transition-all cursor-pointer flex items-center gap-1.5 ${
+                hasUnappliedFilters
+                  ? 'bg-gradient-to-r from-[#6D28D9] via-[#3B82F6] to-[#06B6D4] text-white shadow-lg shadow-[#3B82F6]/30 animate-pulse scale-[1.02]'
+                  : 'bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed'
+              }`}
+            >
+              <span>Apply Filters</span>
+              {hasUnappliedFilters && <span className="text-[9px]">⚡</span>}
+            </button>
+          </div>
+        </div>
+
       </div>
 
       {/* CORE DISPLAY CARD GRID MATRIX */}

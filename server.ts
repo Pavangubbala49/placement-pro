@@ -1,7 +1,6 @@
 import express from "express";
 import path from "path";
 import dns from "dns";
-import { createServer as createViteServer } from "vite";
 import { analyzeResumeATS, evaluateInterviewResponse, askChatbotDoubt } from "./src/server/ai.controller.js";
 import dotenv from "dotenv";
 
@@ -182,13 +181,11 @@ const aptitudeQuestions = [
   }
 ];
 
-async function startServer() {
-  const app = express();
-  const PORT = 3000;
+const app = express();
 
-  // Configure Express body decoders
-  app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
+// Configure Express body decoders
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 
   // --- API ROUTES FIRST ---
 
@@ -392,28 +389,35 @@ async function startServer() {
 
   // --- VITE MIDDLEWARE CONFIGURATION ---
 
-  if (process.env.NODE_ENV !== "production") {
-    // Mount Vite dev server middleware
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa",
-    });
-    app.use(vite.middlewares);
-  } else {
-    // Serve production static assets compiled inside dist
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
-    app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+  async function setupFrontendAndListen() {
+    if (process.env.NODE_ENV !== "production") {
+      // Mount Vite dev server middleware dynamically
+      const { createServer: createViteServer } = await import("vite");
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: "spa",
+      });
+      app.use(vite.middlewares);
+    } else {
+      // Serve production static assets compiled inside dist
+      const distPath = path.join(process.cwd(), "dist");
+      app.use(express.static(distPath));
+      app.get("*", (req, res) => {
+        res.sendFile(path.join(distPath, "index.html"));
+      });
+    }
+
+    const PORT = process.env.PORT || 3000;
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`PlacementPro AI server active at http://localhost:${PORT}`);
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`PlacementPro AI server active at http://localhost:${PORT}`);
-  });
-}
+  // Only start the listener if we are running the file directly (not as a serverless function)
+  if (!process.env.VERCEL) {
+    setupFrontendAndListen().catch((err) => {
+      console.error("FATAL: Failed to launch Express placement server:", err);
+    });
+  }
 
-// Fire up full-stack server
-startServer().catch((err) => {
-  console.error("FATAL: Failed to launch Express placement server:", err);
-});
+  export default app;

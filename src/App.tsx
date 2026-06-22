@@ -21,13 +21,26 @@ export default function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Check if there is a local session first
+    const savedUser = localStorage.getItem("placementpro_user");
+    if (savedUser) {
+      setUser(JSON.parse(savedUser));
+      setIsAuthenticated(true);
+      setActiveTab("dashboard");
+      setLoading(false);
+      return;
+    }
+
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
       if (currentUser) {
+        setUser(currentUser);
         setIsAuthenticated(true);
         setActiveTab("dashboard");
       } else {
-        setIsAuthenticated(false);
+        if (!localStorage.getItem("placementpro_user")) {
+          setUser(null);
+          setIsAuthenticated(false);
+        }
       }
       setLoading(false);
     });
@@ -131,8 +144,20 @@ export default function App() {
   };
 
   // Handle post-login routing
-  const handleLoginSuccess = () => {
-    // Handled by Firebase Auth state change subscription
+  const handleLoginSuccess = (localUser?: any) => {
+    if (localUser) {
+      localStorage.setItem("placementpro_user", JSON.stringify(localUser));
+      setUser(localUser);
+      setIsAuthenticated(true);
+      setActiveTab("dashboard");
+    }
+  };
+
+  const handleSignOut = async () => {
+    localStorage.removeItem("placementpro_user");
+    await signOut(auth);
+    setUser(null);
+    setIsAuthenticated(false);
   };
 
   if (loading) {
@@ -232,7 +257,7 @@ export default function App() {
             </div>
           </div>
           <button
-            onClick={() => signOut(auth)}
+            onClick={handleSignOut}
             className="p-1.5 rounded-lg text-gray-500 hover:text-red-400 hover:bg-white/[0.04] transition-all cursor-pointer"
             title="Log Out"
           >
